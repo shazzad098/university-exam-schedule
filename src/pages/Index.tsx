@@ -148,7 +148,7 @@ const Index = () => {
           <p className="font-medium tracking-wide opacity-90">
             Southeast University &middot; Office of the Controller of Examinations
           </p>
-          <p className="hidden font-medium opacity-90 sm:block">Final Exam &middot; Summer 2026</p>
+          <p className="hidden font-medium opacity-90 sm:block">Mid Exam &middot; Fall 2026</p>
         </div>
       </div>
 
@@ -188,7 +188,7 @@ const Index = () => {
           <div className="relative px-6 py-10 text-center sm:px-12 sm:py-12">
             <span className="inline-flex items-center gap-2 rounded-full border border-border bg-muted/70 px-3.5 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
               <ShieldCheck className="h-3.5 w-3.5 text-primary" />
-              Official Exam Routine &middot; Final Exam &middot; Summer 2026
+              Official Exam Routine &middot; Mid Exam &middot; Fall 2026
             </span>
             <h2 className="font-serif-display mx-auto mt-4 max-w-2xl text-3xl font-bold leading-tight tracking-tight text-foreground sm:text-4xl">
               Find your exam schedule by course code
@@ -319,7 +319,7 @@ const Index = () => {
               Southeast University &middot; Exam Routine Finder
             </p>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Final Exam Schedule, Summer 2026. Always confirm with your department.
+              Mid Exam Schedule, Fall 2026. Always confirm with your department.
             </p>
           </div>
           <p className="text-xs text-muted-foreground">
