@@ -9,16 +9,7 @@ import {
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Trash2 } from "lucide-react";
-
-interface ExamSchedule {
-  courseCode: string;
-  courseTitle: string;
-  date: string;
-  dayOfWeek: string;
-  startTime: string;
-  endTime: string;
-  faculty: string;
-}
+import type { ExamSchedule } from "@/utils/excelParser";
 
 interface ResultsTableProps {
   results: ExamSchedule[];
@@ -74,7 +65,7 @@ export function ResultsTable({ results, onDelete }: ResultsTableProps) {
                 <TableHead className="h-11 whitespace-nowrap text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   Time
                 </TableHead>
-                <TableHead className="h-11 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <TableHead className="hidden h-11 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground md:table-cell">
                   Faculty
                 </TableHead>
                 <TableHead className="h-11 pr-5 text-right text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -92,6 +83,10 @@ export function ResultsTable({ results, onDelete }: ResultsTableProps) {
                     <span className="whitespace-nowrap font-mono text-[13px] font-semibold text-primary">
                       {schedule.courseCode}
                     </span>
+                    <div className="mt-1 min-w-32 max-w-44 text-sm text-foreground md:hidden">
+                      <span className="sr-only">Faculty: </span>
+                      {schedule.faculty || "Unavailable"}
+                    </div>
                   </TableCell>
                   <TableCell className="max-w-[220px] py-3.5 text-sm text-foreground">
                     <span title={schedule.courseTitle}>{schedule.courseTitle}</span>
@@ -106,8 +101,8 @@ export function ResultsTable({ results, onDelete }: ResultsTableProps) {
                     {schedule.startTime}
                     <span className="text-muted-foreground"> – {schedule.endTime}</span>
                   </TableCell>
-                  <TableCell className="max-w-[180px] truncate py-3.5 text-sm text-muted-foreground">
-                    <span title={schedule.faculty}>{schedule.faculty}</span>
+                  <TableCell className="hidden min-w-40 whitespace-normal py-3.5 text-sm text-foreground md:table-cell">
+                    {schedule.faculty || "Unavailable"}
                   </TableCell>
                   <TableCell className="py-3.5 pr-5 text-right">
                     <Button

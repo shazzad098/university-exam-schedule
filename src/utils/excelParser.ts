@@ -14,79 +14,104 @@ export interface ExamSchedule {
 }
 
 export async function parseExcelFile(filePath: string): Promise<ExamSchedule[]> {
-  try {
-    const response = await fetch(filePath);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch Excel file: ${response.status} ${response.statusText}`);
-    }
-    const arrayBuffer = await response.arrayBuffer();
-    const workbook = XLSX.read(arrayBuffer, { type: 'array' });
-
-    // Actual file has sheets ['Routine', 'Invigilation'] — always use Routine when present
-    const sheetName = workbook.SheetNames.includes('Routine')
-      ? 'Routine'
-      : workbook.SheetNames[0];
-    const firstSheet = workbook.Sheets[sheetName];
-    const jsonData = XLSX.utils.sheet_to_json(firstSheet, { header: 1 }) as any[][];
-
-    // Actual column layout (row 0 = header):
-    // 0: Slot | 1: Date | 2: Starting Time | 3: Ending Time |
-    // 4: Course Code | 5: Course Title | 6: Student Count | 7: Faculty
-    const schedules: ExamSchedule[] = [];
-
-    for (let i = 1; i < jsonData.length; i++) {
-      const row = jsonData[i];
-      if (!row || row.length === 0) continue;
-
-      const slot = String(row[0] ?? '').trim();
-      const courseCode = String(row[4] ?? '').trim();
-      // Skip day separator rows ([null, "Saturday"]), total rows ([null,...,297]), blanks
-      if (!slot || !slot.toLowerCase().startsWith('slot')) continue;
-      if (!courseCode || courseCode.toLowerCase() === 'course code') continue;
-
-      const date = parseDate(row[1]);
-      if (!date || isNaN(date.getTime())) continue;
-
-      schedules.push({
-        program: '',
-        slot,
-        date: formatDate(date),
-        startTime: formatTime(row[2]),
-        endTime: formatTime(row[3]),
-        courseCode,
-        courseTitle: String(row[5] ?? '').trim(),
-        students: Number(row[6]) || parseInt(String(row[6])) || 0,
-        faculty: String(row[7] ?? '').trim(),
-        dayOfWeek: getDayOfWeek(date),
-      });
-    }
-
-    return schedules;
-  } catch (error) {
-    console.error('Error parsing Excel file:', error);
-    return [];
+  const response = await fetch(filePath);
+  if (!response.ok) {
+    throw new Error(`Failed to fetch Excel file: ${response.status} ${response.statusText}`);
   }
+
+  const arrayBuffer = await response.arrayBuffer();
+  const workbook = XLSX.read(arrayBuffer, { type: 'array' });
+  const preferredSheets = workbook.SheetNames.filter(name =>
+    ['routine', 'slotwise'].includes(normalizeHeader(name))
+  );
+  const sheetNames = [...preferredSheets, ...workbook.SheetNames.filter(name => !preferredSheets.includes(name))];
+
+  for (const name of sheetNames) {
+    const [headers = [], ...rows] = XLSX.utils.sheet_to_json<unknown[]>(workbook.Sheets[name], {
+      header: 1,
+      defval: null,
+    });
+    const columns = getScheduleColumns(headers);
+    if (!columns) continue;
+
+    const schedules = readSchedules(rows, columns);
+    if (schedules.length > 0) return schedules;
+  }
+
+  throw new Error('No exam schedules were found in the workbook.');
 }
 
-function parseDate(dateStr: any): Date | null {
-  if (dateStr === null || dateStr === undefined || dateStr === '') {
-    return null;
-  }
-  // Handle DD.MM.YYYY format (actual file stores dates as "03.10.2026" strings)
-  if (typeof dateStr === 'string' && dateStr.includes('.')) {
-    const [day, month, year] = dateStr.split('.').map(Number);
-    if (!day || !month || !year) return null;
-    return new Date(year, month - 1, day);
+function getScheduleColumns(headers: unknown[]) {
+  const getColumnIndex = (...names: string[]) =>
+    headers.findIndex(header => names.includes(normalizeHeader(header)));
+  const time = getColumnIndex('time');
+  const courseCode = getColumnIndex('coursecode');
+  // The compact routine labels its adjacent start and end columns with one merged Time header.
+  const hasTimePair = time >= 0 && time + 2 === courseCode && !normalizeHeader(headers[time + 1]);
+  const columns = {
+    program: getColumnIndex('program'),
+    slot: getColumnIndex('slot'),
+    date: getColumnIndex('date'),
+    startTime: hasTimePair ? time : getColumnIndex('starttime', 'startingtime'),
+    endTime: hasTimePair ? time + 1 : getColumnIndex('endtime', 'endingtime'),
+    courseCode,
+    courseTitle: getColumnIndex('coursetitle', 'coursename'),
+    students: getColumnIndex('studentcount', 'studentsadvised'),
+    faculty: getColumnIndex('faculty', 'facultyname'),
+  };
+
+  const required = [columns.slot, columns.date, columns.startTime, columns.endTime,
+    columns.courseCode, columns.courseTitle, columns.faculty];
+  return required.every(index => index >= 0) ? columns : null;
+}
+
+function readSchedules(rows: unknown[][], columns: NonNullable<ReturnType<typeof getScheduleColumns>>) {
+  const schedules: ExamSchedule[] = [];
+
+  for (const row of rows) {
+    const courseCode = String(row[columns.courseCode] ?? '').trim();
+    const date = parseDate(row[columns.date]);
+    if (!courseCode || !date) continue;
+
+    schedules.push({
+      program: String(row[columns.program] ?? '').trim(),
+      slot: String(row[columns.slot] ?? '').trim(),
+      date: formatDate(date),
+      startTime: formatTime(row[columns.startTime]),
+      endTime: formatTime(row[columns.endTime]),
+      courseCode,
+      courseTitle: String(row[columns.courseTitle] ?? '').trim(),
+      students: Number(row[columns.students]) || parseInt(String(row[columns.students])) || 0,
+      faculty: String(row[columns.faculty] ?? '').trim(),
+      dayOfWeek: getDayOfWeek(date),
+    });
   }
 
-  // Handle Excel serial date
-  if (typeof dateStr === 'number') {
-    const excelEpoch = new Date(1899, 11, 30);
-    return new Date(excelEpoch.getTime() + dateStr * 86400000);
+  return schedules;
+}
+
+function normalizeHeader(value: unknown): string {
+  return String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function parseDate(value: unknown): Date | null {
+  if (typeof value === 'number') {
+    // Excel serial dates use days since 1899-12-30 for modern dates.
+    const utcDate = new Date(Date.UTC(1899, 11, 30) + Math.floor(value) * 86_400_000);
+    if (Number.isNaN(utcDate.getTime())) return null;
+    return new Date(utcDate.getUTCFullYear(), utcDate.getUTCMonth(), utcDate.getUTCDate());
+  }
+  if (typeof value !== 'string' || !value.trim()) return null;
+
+  const dottedDate = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(value.trim());
+  if (dottedDate) {
+    const [, day, month, year] = dottedDate.map(Number);
+    const date = new Date(year, month - 1, day);
+    return date.getDate() === day && date.getMonth() === month - 1 ? date : null;
   }
 
-  const d = new Date(dateStr);
-  return isNaN(d.getTime()) ? null : d;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 function formatDate(date: Date): string {
@@ -101,55 +126,42 @@ function getDayOfWeek(date: Date): string {
   return days[date.getDay()];
 }
 
-function formatTime(time: any): string {
-  if (time === null || time === undefined || time === '') {
-    return '';
+function formatTime(time: unknown): string {
+  const value = String(time ?? '').trim();
+  if (!value) return '';
+
+  const clockTime = /^(\d{1,2}):(\d{1,2})(?::\d{2})?\s*([AP]M)?$/i.exec(value);
+  if (clockTime) {
+    const [, hour, minute, period] = clockTime;
+    const hours = period ? Number(hour) % 12 + (period.toUpperCase() === 'PM' ? 12 : 0) : Number(hour);
+    return convertTo12Hour(hours, Number(minute));
   }
 
-  // If it's already a string in correct format, return it
-  if (typeof time === 'string' && time.includes(':')) {
-    return convertTo12Hour(time);
-  }
+  const serialTime = Number(value);
+  if (!Number.isFinite(serialTime) || serialTime < 0) return value;
 
-  // Handle Excel decimal time format (0.5 = 12:00 PM)
-  if (typeof time === 'number') {
-    const totalMinutes = Math.round(time * 24 * 60);
-    const hours = Math.floor(totalMinutes / 60) % 24;
-    const minutes = totalMinutes % 60;
-    return convertTo12Hour(`${hours}:${minutes}`);
-  }
-
-  // Numeric string like "0.4375"
-  if (typeof time === 'string' && !isNaN(Number(time)) && time.trim() !== '') {
-    const num = Number(time);
-    const totalMinutes = Math.round(num * 24 * 60);
-    const hours = Math.floor(totalMinutes / 60) % 24;
-    const minutes = totalMinutes % 60;
-    return convertTo12Hour(`${hours}:${minutes}`);
-  }
-
-  return String(time);
+  // Excel stores time as a fraction of a day.
+  const totalMinutes = Math.round(serialTime * 24 * 60);
+  return convertTo12Hour(Math.floor(totalMinutes / 60) % 24, totalMinutes % 60);
 }
 
-function convertTo12Hour(time: string): string {
-  const [hours, minutes] = time.split(':').map(Number);
+function convertTo12Hour(hours: number, minutes: number): string {
   const period = hours >= 12 ? 'PM' : 'AM';
   const hour12 = hours % 12 || 12;
-  const minuteStr = String(minutes || 0).padStart(2, '0');
+  const minuteStr = String(minutes).padStart(2, '0');
   return `${hour12}:${minuteStr} ${period}`;
 }
 
-function normalizeCode(code: any): string {
-  return String(code ?? '').replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+function normalizeCode(code: string): string {
+  return code.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
 }
 
-function getBaseCourseCode(courseCode: any): string {
-  const str = String(courseCode ?? '');
-  const lastDotIndex = str.lastIndexOf('.');
+function getBaseCourseCode(courseCode: string): string {
+  const lastDotIndex = courseCode.lastIndexOf('.');
   if (lastDotIndex === -1) {
-    return str;
+    return courseCode;
   }
-  return str.substring(0, lastDotIndex);
+  return courseCode.substring(0, lastDotIndex);
 }
 
 export function searchByCourseCode(schedules: ExamSchedule[], courseCode: string): ExamSchedule[] {

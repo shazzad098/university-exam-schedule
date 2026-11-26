@@ -61,7 +61,7 @@ export function generatePDF(schedules: ExamSchedule[], courseCode: string) {
     schedule.date,
     schedule.dayOfWeek || '',
     `${schedule.startTime} - ${schedule.endTime}`,
-    schedule.faculty,
+    schedule.faculty || 'Unavailable',
   ]);
   
   // Add table
